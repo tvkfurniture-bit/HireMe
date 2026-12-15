@@ -8,6 +8,7 @@ import type {
   BusinessLocation,
   BusinessQuoteMatrixRow,
   BusinessSpendReport,
+  CategorySavePayload,
   CommissionBreakdown,
   CustomerDashboardData,
   JobDetailBundle,
@@ -16,6 +17,7 @@ import type {
   ProviderEarningsData,
   PublicMarketplaceData,
   PublicProviderProfileBundle,
+  ServiceCategory,
   SessionUser,
 } from '../types/hireme';
 
@@ -176,7 +178,7 @@ export async function readValidatedFileAsBase64(file: File): Promise<{
 }
 
 /**
- * Typed Marketplace API Wrapper
+ * Strongly-Typed Marketplace API Client
  */
 export const hiremeApi = {
   // Public & Auth
@@ -300,8 +302,12 @@ export const hiremeApi = {
     callGasApi('adminApproveSubscription', { subscriptionId, reason }, true),
   adminSaveCommissionRule: (payload: Record<string, unknown>) =>
     callGasApi('adminSaveCommissionRule', payload, true),
-  adminSaveCategory: (payload: Record<string, unknown>) =>
-    callGasApi('adminSaveCategory', payload, true),
+  adminSaveCategory: (payload: CategorySavePayload) =>
+    callGasApi<ServiceCategory>(
+      'adminSaveCategory',
+      payload as unknown as Record<string, unknown>,
+      true
+    ),
   adminGetAuditLogs: () =>
     callGasApi<{ logs: AuditLog[] }>('adminGetAuditLogs', {}, true),
   adminGetGrowthAnalytics: () =>
