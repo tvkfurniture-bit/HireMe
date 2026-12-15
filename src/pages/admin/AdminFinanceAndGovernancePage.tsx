@@ -6,7 +6,9 @@ import {
   ArrowLeft,
   CheckCircle2,
   DollarSign,
+  FolderTree,
   Play,
+  Plus,
   Shield,
   TrendingUp,
 } from 'lucide-react';
@@ -18,6 +20,7 @@ import type {
   AdminDashboardData,
   AdminGrowthData,
   AuditLog,
+  ServiceCategory,
 } from '../../types/hireme';
 import { WorkspaceLayout } from '../../components/layout/AppShell';
 import {
@@ -29,6 +32,7 @@ import {
   Input,
   KpiMetricTile,
   Modal,
+  PhotoFrame,
   Select,
   SkeletonCard,
   Textarea,
@@ -37,6 +41,7 @@ import {
 type GovernanceTab =
   | 'settlements'
   | 'rules'
+  | 'categories'
   | 'disputes'
   | 'automations'
   | 'growth'
@@ -49,17 +54,57 @@ export const AdminFinanceAndGovernancePage: React.FC = () => {
 
   const [tab, setTab] = useState<GovernanceTab>('settlements');
   const [dash, setDash] = useState<AdminDashboardData | null>(null);
+  const [categories, setCategories] = useState<ServiceCategory[]>([]);
   const [growth, setGrowth] = useState<AdminGrowthData | null>(null);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
+  // Settlement verification modal state (DEF-02 Resolution)
+  const [settlementModal, setSettlementModal] = useState<{
+    open: boolean;
+    txId: string;
+    invoiceNumber: string;
+    grossAmount: number;
+    reason: string;
+  }>({
+    open: false,
+    txId: '',
+    invoiceNumber: '',
+    grossAmount: 0,
+    reason: '',
+  });
+
+  // Subscription approval modal state (DEF-02 Resolution)
+  const [subApprovalModal, setSubApprovalModal] = useState<{
+    open: boolean;
+    subId: string;
+    planCode: string;
+    priceAmount: number;
+    reason: string;
+  }>({
+    open: false,
+    subId: '',
+    planCode: '',
+    priceAmount: 0,
+    reason: '',
+  });
+
   // Commission rule form
   const [ruleCategory, setRuleCategory] = useState('ALL');
   const [ruleTier, setRuleTier] = useState('FREE');
   const [ruleModel, setRuleModel] = useState('ALL');
   const [ruleRate, setRuleRate] = useState('0.12');
+
+  // Category management form state (DEF-03 Resolution)
+  const [editingCategoryId, setEditingCategoryId] = useState('');
+  const [catName, setCatName] = useState('');
+  const [catSlug, setCatSlug] = useState('');
+  const [catDesc, setCatDesc] = useState('');
+  const [catPhotoUrl, setCatPhotoUrl] = useState('');
+  const [catCommissionRate, setCatCommissionRate] = useState('0.12');
+  const [catPricingModels, setCatPricingModels] = useState('FIXED,HOURLY,QUOTATION');
 
   // Dispute modal
   const [activeTicketId, setActiveTicketId] = useState('');
@@ -72,8 +117,13 @@ export const AdminFinanceAndGovernancePage: React.FC = () => {
     setLoading(true);
     setError('');
     try {
-      const dashRes = await hiremeApi.adminGetDashboard();
+      const [dashRes, marketRes] = await Promise.all([
+        hiremeApi.adminGetDashboard(),
+        hiremeApi.getPublicMarketplace({}),
+      ]);
       setDash(dashRes);
+      setCategories(marketRes.categories || []);
+
       if (isSuperAdmin) {
         const [grRes, audRes] = await Promise.all([
           hiremeApi.adminGetGrowthAnalytics(),
@@ -95,24 +145,26 @@ export const AdminFinanceAndGovernancePage: React.FC = () => {
     void loadAll();
   }, [isSuperAdmin]);
 
-  const handleVerifyTx = async (txId: string) => {
-    const reason = window.prompt(
-      'Enter settlement verification reference / audit note:'
-    );
-    if (!reason || !reason.trim()) return;
+  const handleConfirmSettlementVerification = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!settlementModal.txId || !settlementModal.reason.trim()) {
+      showToast('Validation Error', 'A mandatory audit verification note is required.', 'error');
+      return;
+    }
     setBusy(true);
     try {
-      await hiremeApi.adminVerifySettlement(txId, reason);
+      await hiremeApi.adminVerifySettlement(settlementModal.txId, settlementModal.reason.trim());
       showToast(
         'Settlement Verified',
-        'Commission ledger reconciled and job completed.',
+        `Invoice ${settlementModal.invoiceNumber} verified and job marked completed.`,
         'success'
       );
+      setSettlementModal((prev) => ({ ...prev, open: false, reason: '' }));
       await loadAll();
     } catch (err) {
       showToast(
         'Verification Error',
-        err instanceof Error ? err.message : 'Failed.',
+        err instanceof Error ? err.message : 'Failed to verify transaction.',
         'error'
       );
     } finally {
@@ -120,20 +172,26 @@ export const AdminFinanceAndGovernancePage: React.FC = () => {
     }
   };
 
-  const handleApproveSub = async (subId: string) => {
-    const reason = window.prompt(
-      'Enter payment confirmation note to activate subscription:'
-    );
-    if (!reason || !reason.trim()) return;
+  const handleConfirmSubscriptionApproval = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!subApprovalModal.subId || !subApprovalModal.reason.trim()) {
+      showToast('Validation Error', 'Payment confirmation notes are required.', 'error');
+      return;
+    }
     setBusy(true);
     try {
-      await hiremeApi.adminApproveSubscription(subId, reason);
-      showToast('Subscription Activated', 'Plan tier synced.', 'success');
+      await hiremeApi.adminApproveSubscription(subApprovalModal.subId, subApprovalModal.reason.trim());
+      showToast(
+        'Subscription Activated',
+        `Plan ${subApprovalModal.planCode} active and tier permissions synced.`,
+        'success'
+      );
+      setSubApprovalModal((prev) => ({ ...prev, open: false, reason: '' }));
       await loadAll();
     } catch (err) {
       showToast(
         'Activation Failed',
-        err instanceof Error ? err.message : 'Failed.',
+        err instanceof Error ? err.message : 'Failed to activate subscription.',
         'error'
       );
     } finally {
@@ -150,7 +208,7 @@ export const AdminFinanceAndGovernancePage: React.FC = () => {
         subscriptionTier: ruleTier,
         pricingModel: ruleModel,
         commissionRate: Number(ruleRate),
-        reason: 'Admin rule update',
+        reason: 'Admin commission rules table update',
       });
       showToast(
         'Commission Rule Saved',
@@ -161,7 +219,47 @@ export const AdminFinanceAndGovernancePage: React.FC = () => {
     } catch (err) {
       showToast(
         'Invalid Rule',
-        err instanceof Error ? err.message : 'Must be 0.10 to 0.15.',
+        err instanceof Error ? err.message : 'Commission rate must be strictly 0.10 to 0.15.',
+        'error'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSaveCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const rate = Number(catCommissionRate);
+    if (!isFinite(rate) || rate < 0.10 || rate > 0.15) {
+      showToast('Invalid Rate', 'Commission rate must remain between 10% and 15% (0.10–0.15).', 'error');
+      return;
+    }
+    setBusy(true);
+    try {
+      await hiremeApi.adminSaveCategory({
+        categoryId: editingCategoryId || undefined,
+        name: catName.trim(),
+        slug: catSlug.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+        description: catDesc.trim(),
+        photoUrl: catPhotoUrl.trim(),
+        defaultCommissionRate: rate,
+        supportedPricingModels: catPricingModels.trim(),
+      });
+      showToast(
+        'Category Saved',
+        `Category ${catName} configured in Service_Categories.`,
+        'success'
+      );
+      setEditingCategoryId('');
+      setCatName('');
+      setCatSlug('');
+      setCatDesc('');
+      setCatPhotoUrl('');
+      await loadAll();
+    } catch (err) {
+      showToast(
+        'Category Save Failed',
+        err instanceof Error ? err.message : 'Unable to update taxonomy.',
         'error'
       );
     } finally {
@@ -183,12 +281,12 @@ export const AdminFinanceAndGovernancePage: React.FC = () => {
       setActiveTicketId('');
       setResNotes('');
       setResumeStage('');
-      showToast('Ticket Resolved', 'Logged in Audit_Logs.', 'success');
+      showToast('Ticket Resolved', 'Dispute status updated and logged in Audit_Logs.', 'success');
       await loadAll();
     } catch (err) {
       showToast(
         'Resolution Error',
-        err instanceof Error ? err.message : 'Failed.',
+        err instanceof Error ? err.message : 'Failed to resolve dispute.',
         'error'
       );
     } finally {
@@ -205,7 +303,7 @@ export const AdminFinanceAndGovernancePage: React.FC = () => {
     } catch (err) {
       showToast(
         'Automation Error',
-        err instanceof Error ? err.message : 'Failed.',
+        err instanceof Error ? err.message : 'Failed to execute automation trigger.',
         'error'
       );
     } finally {
@@ -215,8 +313,8 @@ export const AdminFinanceAndGovernancePage: React.FC = () => {
 
   return (
     <WorkspaceLayout
-      title="Finance, Disputes & Governance"
-      subtitle="Human-approved financial reconciliation, 10%–15% commission rules, automations, growth experiments, and immutable audit logs."
+      title="Finance, Taxonomy & Governance"
+      subtitle="Human-approved financial reconciliation, 10%–15% commission rules, service taxonomy, automations, and audit logs."
       primaryAction={
         <Button
           variant="outline"
@@ -239,6 +337,7 @@ export const AdminFinanceAndGovernancePage: React.FC = () => {
             {[
               { id: 'settlements', label: 'Settlements & Subs', icon: <DollarSign className="h-4 w-4" /> },
               { id: 'rules', label: 'Commission Rules', icon: <CheckCircle2 className="h-4 w-4" /> },
+              { id: 'categories', label: `Categories (${categories.length})`, icon: <FolderTree className="h-4 w-4" /> },
               { id: 'disputes', label: `Disputes & Support (${dash?.tickets.length || 0})`, icon: <AlertTriangle className="h-4 w-4" /> },
               ...(isSuperAdmin
                 ? [
@@ -273,7 +372,7 @@ export const AdminFinanceAndGovernancePage: React.FC = () => {
                 </h2>
                 {!dash?.transactions.length ? (
                   <p className="mt-2 text-sm text-charcoal-muted">
-                    No ledger rows yet.
+                    No ledger rows recorded yet.
                   </p>
                 ) : (
                   <div className="mt-4 space-y-2.5">
@@ -304,7 +403,7 @@ export const AdminFinanceAndGovernancePage: React.FC = () => {
                             Gross: {formatCurrency(tx.grossAmount)} · Commission:{' '}
                             {formatCurrency(tx.commissionAmount)} · Net Pro:{' '}
                             {formatCurrency(tx.netProviderPayout)} · Ref:{' '}
-                            {tx.paymentMethodRef || 'None'}
+                            {tx.paymentMethodRef || 'Pending submission'}
                           </p>
                         </div>
                         {isSuperAdmin &&
@@ -314,7 +413,15 @@ export const AdminFinanceAndGovernancePage: React.FC = () => {
                               variant="trust"
                               size="sm"
                               disabled={busy}
-                              onClick={() => void handleVerifyTx(tx.transactionId)}
+                              onClick={() =>
+                                setSettlementModal({
+                                  open: true,
+                                  txId: tx.transactionId,
+                                  invoiceNumber: tx.invoiceNumber,
+                                  grossAmount: Number(tx.grossAmount || 0),
+                                  reason: `Payment verified against payment reference: ${tx.paymentMethodRef || 'Direct Transfer'}`,
+                                })
+                              }
                             >
                               Verify &amp; Clear
                             </Button>
@@ -327,7 +434,7 @@ export const AdminFinanceAndGovernancePage: React.FC = () => {
 
               <Card className="bg-white">
                 <h2 className="font-display text-lg font-bold text-charcoal">
-                  Subscriptions ({dash?.subscriptions.length || 0})
+                  Subscriptions &amp; Service Packages ({dash?.subscriptions.length || 0})
                 </h2>
                 <div className="mt-4 space-y-2.5">
                   {(dash?.subscriptions || []).map((sub) => (
@@ -347,7 +454,7 @@ export const AdminFinanceAndGovernancePage: React.FC = () => {
                           </Badge>
                         </div>
                         <p className="mt-1 text-xs text-charcoal-muted">
-                          User: {sub.userId} · Fee: {formatCurrency(sub.priceAmount)}
+                          User ID: {sub.userId} · Price: {formatCurrency(sub.priceAmount)}
                         </p>
                       </div>
                       {isSuperAdmin && sub.status === 'PENDING_PAYMENT' && (
@@ -355,7 +462,15 @@ export const AdminFinanceAndGovernancePage: React.FC = () => {
                           variant="trust"
                           size="sm"
                           disabled={busy}
-                          onClick={() => void handleApproveSub(sub.subscriptionId)}
+                          onClick={() =>
+                            setSubApprovalModal({
+                              open: true,
+                              subId: sub.subscriptionId,
+                              planCode: sub.planCode,
+                              priceAmount: Number(sub.priceAmount || 0),
+                              reason: 'Subscription fee payment confirmed by admin',
+                            })
+                          }
                         >
                           Activate Plan
                         </Button>
@@ -426,7 +541,7 @@ export const AdminFinanceAndGovernancePage: React.FC = () => {
 
               <Card className="bg-white">
                 <h2 className="font-display text-base font-bold text-charcoal">
-                  Active Commission Rules
+                  Active Deterministic Rules
                 </h2>
                 <div className="mt-3 space-y-2">
                   {(dash?.commissionRules || []).map((r) => (
@@ -449,7 +564,151 @@ export const AdminFinanceAndGovernancePage: React.FC = () => {
             </div>
           )}
 
-          {/* 3. DISPUTES & SUPPORT TICKETS */}
+          {/* 3. CATEGORIES & TAXONOMY (DEF-03 Resolution) */}
+          {tab === 'categories' && (
+            <div className="space-y-6">
+              {isSuperAdmin && (
+                <Card className="bg-white">
+                  <h2 className="font-display text-lg font-bold text-charcoal">
+                    {editingCategoryId ? 'Edit Service Category' : 'Add New Service Category'}
+                  </h2>
+                  <form onSubmit={handleSaveCategory} className="mt-4 space-y-4">
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                      <Input
+                        label="Category Name"
+                        required
+                        value={catName}
+                        onChange={(e) => {
+                          setCatName(e.target.value);
+                          if (!editingCategoryId) {
+                            setCatSlug(e.target.value.toLowerCase().replace(/[^a-z0-9]+/g, '-'));
+                          }
+                        }}
+                        placeholder="e.g. Roofing & Guttering"
+                      />
+                      <Input
+                        label="URL Slug"
+                        required
+                        value={catSlug}
+                        onChange={(e) => setCatSlug(e.target.value)}
+                        placeholder="e.g. roofing-guttering"
+                      />
+                      <Input
+                        label="Default Commission Rate (0.10–0.15)"
+                        type="number"
+                        min="0.10"
+                        max="0.15"
+                        step="0.01"
+                        required
+                        value={catCommissionRate}
+                        onChange={(e) => setCatCommissionRate(e.target.value)}
+                      />
+                    </div>
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      <Input
+                        label="Curated Professional Photography URL"
+                        type="url"
+                        value={catPhotoUrl}
+                        onChange={(e) => setCatPhotoUrl(e.target.value)}
+                        placeholder="https://images.unsplash.com/photo-..."
+                      />
+                      <Input
+                        label="Supported Pricing Models (CSV)"
+                        value={catPricingModels}
+                        onChange={(e) => setCatPricingModels(e.target.value)}
+                        placeholder="FIXED,HOURLY,DAILY,QUOTATION,NEGOTIATED"
+                      />
+                    </div>
+                    <Textarea
+                      label="Service Category Scope Guidance"
+                      rows={2}
+                      required
+                      value={catDesc}
+                      onChange={(e) => setCatDesc(e.target.value)}
+                      placeholder="Explain typical requirements, safety expectations, and scope boundaries..."
+                    />
+                    <div className="flex justify-end gap-2">
+                      {editingCategoryId && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={() => {
+                            setEditingCategoryId('');
+                            setCatName('');
+                            setCatSlug('');
+                            setCatDesc('');
+                            setCatPhotoUrl('');
+                          }}
+                        >
+                          Cancel Edit
+                        </Button>
+                      )}
+                      <Button type="submit" variant="primary" loading={busy}>
+                        <Plus className="h-4 w-4" />
+                        {editingCategoryId ? 'Update Category' : 'Create Category'}
+                      </Button>
+                    </div>
+                  </form>
+                </Card>
+              )}
+
+              <Card className="bg-white">
+                <h2 className="font-display text-base font-bold text-charcoal">
+                  Configured Service Categories ({categories.length})
+                </h2>
+                <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  {categories.map((c) => (
+                    <div
+                      key={c.categoryId}
+                      className="flex flex-col justify-between rounded-lg border border-sand-border bg-ivory p-3.5"
+                    >
+                      <div>
+                        <PhotoFrame
+                          src={c.photoUrl}
+                          alt={c.name}
+                          fallbackLabel={c.name}
+                          aspectClass="aspect-[16/10]"
+                        />
+                        <div className="mt-3 flex items-center justify-between">
+                          <h3 className="font-display text-sm font-bold text-charcoal">
+                            {c.name}
+                          </h3>
+                          <Badge tone="forest">
+                            {Math.round(Number(c.defaultCommissionRate) * 100)}% fee
+                          </Badge>
+                        </div>
+                        <p className="mt-1 line-clamp-2 text-xs text-charcoal-muted">
+                          {c.description}
+                        </p>
+                      </div>
+
+                      {isSuperAdmin && (
+                        <div className="mt-3 border-t border-sand-border pt-2 text-right">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              setEditingCategoryId(c.categoryId);
+                              setCatName(c.name);
+                              setCatSlug(c.slug);
+                              setCatDesc(c.description);
+                              setCatPhotoUrl(c.photoUrl);
+                              setCatCommissionRate(String(c.defaultCommissionRate));
+                              setCatPricingModels(c.supportedPricingModels);
+                            }}
+                          >
+                            Edit Taxonomy
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </Card>
+            </div>
+          )}
+
+          {/* 4. DISPUTES & SUPPORT TICKETS */}
           {tab === 'disputes' && (
             <div className="space-y-3">
               {!dash?.tickets.length ? (
@@ -499,7 +758,7 @@ export const AdminFinanceAndGovernancePage: React.FC = () => {
             </div>
           )}
 
-          {/* 4. AUTOMATIONS & MANUAL BACKUP */}
+          {/* 5. AUTOMATIONS & MANUAL BACKUP */}
           {tab === 'automations' && isSuperAdmin && (
             <div className="space-y-6">
               <Card className="bg-white">
@@ -566,7 +825,7 @@ export const AdminFinanceAndGovernancePage: React.FC = () => {
             </div>
           )}
 
-          {/* 5. 60–90 DAY MEASURABLE GROWTH ANALYTICS */}
+          {/* 6. 60–90 DAY MEASURABLE GROWTH ANALYTICS */}
           {tab === 'growth' && isSuperAdmin && growth && (
             <div className="space-y-6">
               <div className="grid grid-cols-2 gap-4 lg:grid-cols-3">
@@ -601,7 +860,7 @@ export const AdminFinanceAndGovernancePage: React.FC = () => {
             </div>
           )}
 
-          {/* 6. IMMUTABLE AUDIT LOGS */}
+          {/* 7. IMMUTABLE AUDIT LOGS */}
           {tab === 'audit' && isSuperAdmin && (
             <Card className="bg-white">
               <h2 className="font-display text-lg font-bold text-charcoal">
@@ -632,6 +891,97 @@ export const AdminFinanceAndGovernancePage: React.FC = () => {
           )}
         </div>
       )}
+
+      {/* Audited Settlement Verification Modal (DEF-02 Resolution) */}
+      <Modal
+        open={settlementModal.open}
+        onClose={() => setSettlementModal((prev) => ({ ...prev, open: false }))}
+        title="Verify Financial Settlement"
+      >
+        <form onSubmit={handleConfirmSettlementVerification} className="space-y-4">
+          <p className="text-sm text-charcoal-muted">
+            Invoice:{' '}
+            <strong className="font-mono text-charcoal">
+              {settlementModal.invoiceNumber}
+            </strong>
+            <br />
+            Gross Value:{' '}
+            <strong className="text-charcoal">
+              {formatCurrency(settlementModal.grossAmount)}
+            </strong>
+          </p>
+
+          <Input
+            label="Mandatory Audit Verification Note"
+            required
+            minLength={4}
+            value={settlementModal.reason}
+            onChange={(e) =>
+              setSettlementModal((prev) => ({ ...prev, reason: e.target.value }))
+            }
+            placeholder="e.g. Payment receipt verified against bank statement #..."
+            helperText="Approving this will clear provider payouts and transition the linked job to Stage 14 Completed."
+          />
+
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onClick={() => setSettlementModal((prev) => ({ ...prev, open: false }))}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" variant="trust" loading={busy}>
+              Confirm Settlement
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Audited Subscription Activation Modal (DEF-02 Resolution) */}
+      <Modal
+        open={subApprovalModal.open}
+        onClose={() => setSubApprovalModal((prev) => ({ ...prev, open: false }))}
+        title="Activate Paid Subscription"
+      >
+        <form onSubmit={handleConfirmSubscriptionApproval} className="space-y-4">
+          <p className="text-sm text-charcoal-muted">
+            Plan Code:{' '}
+            <strong className="text-charcoal">{subApprovalModal.planCode}</strong>
+            <br />
+            Fee Amount:{' '}
+            <strong className="text-charcoal">
+              {formatCurrency(subApprovalModal.priceAmount)}
+            </strong>
+          </p>
+
+          <Input
+            label="Payment Confirmation Note"
+            required
+            minLength={4}
+            value={subApprovalModal.reason}
+            onChange={(e) =>
+              setSubApprovalModal((prev) => ({ ...prev, reason: e.target.value }))
+            }
+            placeholder="e.g. Wire transfer reference confirmed..."
+          />
+
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onClick={() => setSubApprovalModal((prev) => ({ ...prev, open: false }))}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" variant="trust" loading={busy}>
+              Activate Subscription
+            </Button>
+          </div>
+        </form>
+      </Modal>
 
       {/* Resolve Dispute Modal */}
       <Modal
