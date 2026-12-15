@@ -114,6 +114,16 @@ export interface ServiceCategory {
   sortOrder: number;
 }
 
+export interface CategorySavePayload {
+  categoryId?: string;
+  name: string;
+  slug: string;
+  description: string;
+  photoUrl: string;
+  defaultCommissionRate: number;
+  supportedPricingModels?: string;
+}
+
 export interface ProviderService {
   serviceId: string;
   providerId: string;
@@ -504,6 +514,7 @@ export interface AdminDashboardData {
   tickets: SupportTicket[];
   commissionRules: CommissionRule[];
   automationLogs: AutomationLog[];
+  dispatches?: DispatchInvite[];
 }
 
 export interface AdminGrowthData {
