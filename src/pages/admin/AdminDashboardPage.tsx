@@ -46,6 +46,21 @@ export const AdminDashboardPage: React.FC = () => {
   const [verNotes, setVerNotes] = useState('');
   const [busy, setBusy] = useState(false);
 
+  // User Account Status Modal State (Replaces window.prompt)
+  const [userStatusModal, setUserStatusModal] = useState<{
+    open: boolean;
+    targetUserId: string;
+    targetEmail: string;
+    nextStatus: 'ACTIVE' | 'SUSPENDED';
+    reason: string;
+  }>({
+    open: false,
+    targetUserId: '',
+    targetEmail: '',
+    nextStatus: 'SUSPENDED',
+    reason: '',
+  });
+
   const loadAdmin = async () => {
     setLoading(true);
     setError('');
@@ -89,27 +104,45 @@ export const AdminDashboardPage: React.FC = () => {
     }
   };
 
-  const handleToggleUserStatus = async (
+  const openUserStatusModal = (
     targetUserId: string,
+    targetEmail: string,
     nextStatus: 'ACTIVE' | 'SUSPENDED'
   ) => {
-    const reason = window.prompt(
-      `Enter mandatory audit reason to mark user ${nextStatus}:`
-    );
-    if (!reason || !reason.trim()) return;
+    setUserStatusModal({
+      open: true,
+      targetUserId,
+      targetEmail,
+      nextStatus,
+      reason: nextStatus === 'SUSPENDED' ? 'Policy violation / unverified account' : 'Verification satisfied / reinstated by admin',
+    });
+  };
+
+  const handleConfirmUserStatus = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!userStatusModal.targetUserId || !userStatusModal.reason.trim()) {
+      showToast('Validation Error', 'A mandatory audit reason is required.', 'error');
+      return;
+    }
+
     setBusy(true);
     try {
       await hiremeApi.adminUpdateUser({
-        targetUserId,
-        status: nextStatus,
-        reason,
+        targetUserId: userStatusModal.targetUserId,
+        status: userStatusModal.nextStatus,
+        reason: userStatusModal.reason.trim(),
       });
-      showToast('User Updated', `Account set to ${nextStatus}.`, 'success');
+      showToast(
+        'Account Updated',
+        `User ${userStatusModal.targetEmail} set to ${userStatusModal.nextStatus}.`,
+        'success'
+      );
+      setUserStatusModal((prev) => ({ ...prev, open: false, reason: '' }));
       await loadAdmin();
     } catch (err) {
       showToast(
         'Action Failed',
-        err instanceof Error ? err.message : 'Unable to update user.',
+        err instanceof Error ? err.message : 'Unable to update account status.',
         'error'
       );
     } finally {
@@ -381,8 +414,9 @@ export const AdminDashboardPage: React.FC = () => {
                           size="sm"
                           disabled={busy}
                           onClick={() =>
-                            void handleToggleUserStatus(
+                            openUserStatusModal(
                               u.userId,
+                              u.email,
                               u.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE'
                             )
                           }
@@ -421,6 +455,75 @@ export const AdminDashboardPage: React.FC = () => {
           >
             Confirm {verDecision}
           </Button>
+        </form>
+      </Modal>
+
+      {/* User Suspension / Reactivation Audited Modal (DEF-01 Resolution) */}
+      <Modal
+        open={userStatusModal.open}
+        onClose={() =>
+          setUserStatusModal((prev) => ({ ...prev, open: false, reason: '' }))
+        }
+        title={`${
+          userStatusModal.nextStatus === 'SUSPENDED'
+            ? 'Suspend Account Access'
+            : 'Reactivate Account Access'
+        }`}
+      >
+        <form onSubmit={handleConfirmUserStatus} className="space-y-4">
+          <p className="text-sm leading-relaxed text-charcoal-muted">
+            Target User:{' '}
+            <strong className="text-charcoal">{userStatusModal.targetEmail}</strong>
+            <br />
+            New Account State:{' '}
+            <strong
+              className={
+                userStatusModal.nextStatus === 'SUSPENDED'
+                  ? 'text-status-danger'
+                  : 'text-forest'
+              }
+            >
+              {userStatusModal.nextStatus}
+            </strong>
+          </p>
+
+          <Input
+            label="Mandatory Audit Reason"
+            required
+            minLength={4}
+            value={userStatusModal.reason}
+            onChange={(e) =>
+              setUserStatusModal((prev) => ({ ...prev, reason: e.target.value }))
+            }
+            placeholder="Enter justification for this account status change..."
+            helperText="This reason is permanently recorded in the immutable Audit_Logs table."
+          />
+
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onClick={() =>
+                setUserStatusModal((prev) => ({
+                  ...prev,
+                  open: false,
+                  reason: '',
+                }))
+              }
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant={
+                userStatusModal.nextStatus === 'SUSPENDED' ? 'danger' : 'trust'
+              }
+              loading={busy}
+            >
+              Confirm Status Change
+            </Button>
+          </div>
         </form>
       </Modal>
     </WorkspaceLayout>
