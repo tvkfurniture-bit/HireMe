@@ -3,10 +3,12 @@ import { useNavigate } from 'react-router-dom';
 import {
   Briefcase,
   CheckCircle2,
+  Clock,
   ShieldCheck,
   SlidersHorizontal,
   Users,
   XCircle,
+  Zap,
 } from 'lucide-react';
 import { formatCurrency, JOB_STAGE_META } from '../../config/constants';
 import { useAuth } from '../../context/AuthContext';
@@ -27,7 +29,7 @@ import {
   StageBadge,
 } from '../../components/ui/Primitives';
 
-type AdminTab = 'verifications' | 'jobs' | 'users';
+type AdminTab = 'verifications' | 'dispatches' | 'jobs' | 'users';
 
 export const AdminDashboardPage: React.FC = () => {
   const { user } = useAuth();
@@ -46,7 +48,7 @@ export const AdminDashboardPage: React.FC = () => {
   const [verNotes, setVerNotes] = useState('');
   const [busy, setBusy] = useState(false);
 
-  // User Account Status Modal State (Replaces window.prompt)
+  // User Account Status Modal State (DEF-01 Resolution)
   const [userStatusModal, setUserStatusModal] = useState<{
     open: boolean;
     targetUserId: string;
@@ -160,7 +162,7 @@ export const AdminDashboardPage: React.FC = () => {
   return (
     <WorkspaceLayout
       title="Operations Command Center"
-      subtitle="Oversee provider verifications, 15-stage jobs, and platform accounts."
+      subtitle="Oversee provider verifications, real-time dispatch queue, 15-stage jobs, and accounts."
       primaryAction={
         <Button
           variant="secondary"
@@ -239,6 +241,11 @@ export const AdminDashboardPage: React.FC = () => {
                   data?.pendingVerifications.length || 0
                 })`,
                 icon: <ShieldCheck className="h-4 w-4" />,
+              },
+              {
+                id: 'dispatches',
+                label: `Live Dispatch (${data?.dispatches?.length || 0})`,
+                icon: <Zap className="h-4 w-4" />,
               },
               {
                 id: 'jobs',
@@ -335,7 +342,70 @@ export const AdminDashboardPage: React.FC = () => {
             </div>
           )}
 
-          {/* TAB 2: ALL MARKETPLACE JOBS */}
+          {/* TAB 2: LIVE DISPATCH MONITOR (DEF-04 Resolution) */}
+          {tab === 'dispatches' && (
+            <div className="space-y-3">
+              {!data?.dispatches?.length ? (
+                <EmptyState
+                  icon={<Zap className="h-5 w-5" />}
+                  title="No dispatch records in queue"
+                  description="Job invitations created via Available Now or intelligent matching will be logged here."
+                />
+              ) : (
+                data.dispatches.map((dsp) => (
+                  <Card key={dsp.dispatchId} className="bg-white" padding="sm">
+                    <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-xs font-bold text-charcoal">
+                            Dispatch {dsp.dispatchId}
+                          </span>
+                          <Badge
+                            tone={
+                              dsp.status === 'ACCEPTED'
+                                ? 'forest'
+                                : dsp.status === 'DECLINED'
+                                ? 'danger'
+                                : dsp.status === 'PENDING'
+                                ? 'terracotta'
+                                : 'sand'
+                            }
+                          >
+                            {dsp.status}
+                          </Badge>
+                          <Badge tone="forest">
+                            Match Score {dsp.matchScore}%
+                          </Badge>
+                          <Badge tone="sand">
+                            {dsp.priorityTier}
+                          </Badge>
+                        </div>
+                        <p className="text-xs text-charcoal-muted">
+                          Job ID: <code className="rounded bg-sand px-1">{dsp.jobId}</code> · Provider ID: <code className="rounded bg-sand px-1">{dsp.providerId}</code>
+                        </p>
+                        {dsp.declineReason && (
+                          <p className="text-xs text-status-danger">
+                            Decline Reason: {dsp.declineReason}
+                          </p>
+                        )}
+                      </div>
+                      <div className="text-right text-xs text-charcoal-muted">
+                        <p className="flex items-center gap-1">
+                          <Clock className="h-3.5 w-3.5" />
+                          Expires: {dsp.expiresAt ? new Date(dsp.expiresAt).toLocaleTimeString() : 'N/A'}
+                        </p>
+                        <p className="mt-0.5 text-[11px]">
+                          Sent: {new Date(dsp.sentAt).toLocaleTimeString()}
+                        </p>
+                      </div>
+                    </div>
+                  </Card>
+                ))
+              )}
+            </div>
+          )}
+
+          {/* TAB 3: ALL MARKETPLACE JOBS */}
           {tab === 'jobs' && (
             <div className="space-y-3">
               {!data?.jobs.length ? (
@@ -376,7 +446,7 @@ export const AdminDashboardPage: React.FC = () => {
             </div>
           )}
 
-          {/* TAB 3: USER GOVERNANCE */}
+          {/* TAB 4: USER GOVERNANCE */}
           {tab === 'users' && (
             <div className="space-y-4">
               <div className="max-w-sm">
@@ -458,7 +528,7 @@ export const AdminDashboardPage: React.FC = () => {
         </form>
       </Modal>
 
-      {/* User Suspension / Reactivation Audited Modal (DEF-01 Resolution) */}
+      {/* User Suspension / Reactivation Audited Modal */}
       <Modal
         open={userStatusModal.open}
         onClose={() =>
